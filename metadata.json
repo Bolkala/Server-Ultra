@@ -1,0 +1,6 @@
+{
+  "name": "Server Ultra",
+  "description": "Project Live Server — Dark-mode collaborative workspace for active members, file sharing, and system administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

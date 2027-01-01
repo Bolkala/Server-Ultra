@@ -43,6 +43,11 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
+  .long-press-target {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

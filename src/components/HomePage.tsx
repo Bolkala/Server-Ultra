@@ -1,26 +1,42 @@
 import { useState } from 'react';
-import { AlertCircle, Shield, Users } from 'lucide-react';
+import { AlertCircle, Shield, Terminal, Users } from 'lucide-react';
 import { formatDateTime } from '../lib/format';
-import type { AppUser } from '../types';
+import type {
+  AppFolder,
+  AppItem,
+  AppUser,
+  ChatConversation,
+  ChatMessage,
+} from '../types';
 import { AdminPanelModal } from './AdminPanelModal';
+import { DatabaseQueryModal } from './DatabaseQueryModal';
 import { UserAvatar } from './UserAvatar';
 
 interface HomePageProps {
   currentUser: AppUser;
   users: AppUser[];
+  folders: AppFolder[];
+  items: AppItem[];
+  conversations: ChatConversation[];
+  messages: ChatMessage[];
   loading: boolean;
   error: string | null;
-  onRefreshUsers: () => Promise<void>;
+  onRefreshAll: () => Promise<void>;
 }
 
 export function HomePage({
   currentUser,
   users,
+  folders,
+  items,
+  conversations,
+  messages,
   loading,
   error,
-  onRefreshUsers,
+  onRefreshAll,
 }: HomePageProps) {
   const [adminOpen, setAdminOpen] = useState(false);
+  const [queryOpen, setQueryOpen] = useState(false);
 
   const activeUsers = users.filter((u) => u.is_online === true);
 
@@ -39,15 +55,25 @@ export function HomePage({
           </p>
         </div>
 
-        {currentUser.is_admin && (
-          <button
-            type="button"
-            onClick={() => setAdminOpen(true)}
-            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#10B981] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#059669] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0F19]"
-          >
-            <Shield className="h-4 w-4" aria-hidden="true" />
-            <span>Admin Panel</span>
-          </button>
+        {currentUser.is_admin === true && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setAdminOpen(true)}
+              className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#10B981] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#059669] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0F19]"
+            >
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              <span>Admin Panel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setQueryOpen(true)}
+              className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#374151] bg-[#1F2937] px-4 py-2 text-sm font-semibold text-[#F9FAFB] transition-colors duration-150 hover:border-[#38BDF8] hover:bg-[#334155] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0F19]"
+            >
+              <Terminal className="h-4 w-4 text-[#38BDF8]" aria-hidden="true" />
+              <span>Database Query</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -117,14 +143,26 @@ export function HomePage({
         </div>
       )}
 
-      {currentUser.is_admin && (
-        <AdminPanelModal
-          open={adminOpen}
-          onClose={() => setAdminOpen(false)}
-          users={users}
-          currentUser={currentUser}
-          onUsersChanged={onRefreshUsers}
-        />
+      {currentUser.is_admin === true && (
+        <>
+          <AdminPanelModal
+            open={adminOpen}
+            onClose={() => setAdminOpen(false)}
+            currentUser={currentUser}
+            users={users}
+            folders={folders}
+            items={items}
+            conversations={conversations}
+            messages={messages}
+            onRefreshAll={onRefreshAll}
+          />
+          <DatabaseQueryModal
+            open={queryOpen}
+            isAdmin={currentUser.is_admin === true}
+            onClose={() => setQueryOpen(false)}
+            onRefreshAll={onRefreshAll}
+          />
+        </>
       )}
     </div>
   );

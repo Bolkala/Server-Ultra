@@ -2,464 +2,854 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Ban,
+  Briefcase,
   CheckCircle2,
+  Folder,
+  FolderPlus,
   Loader2,
+  MessageSquare,
+  Plus,
   Shield,
+  ShieldCheck,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { formatDateTime } from '../lib/format';
-import { AVATAR_PRESETS, type AppUser, type SystemSettings } from '../types';
+import { formatDateTime, formatFileSize } from '../lib/format';
+import {
+  AVATAR_PRESETS,
+  type AppFolder,
+  type AppItem,
+  type AppUser,
+  type ChatConversation,
+  type ChatMessage,
+  type SystemSettings,
+} from '../types';
 import { UserAvatar } from './UserAvatar';
+
+type AdminTab = 'members' | 'access' | 'files' | 'chats' | 'projects';
 
 interface AdminPanelModalProps {
   open: boolean;
   onClose: () => void;
-  users: AppUser[];
   currentUser: AppUser;
-  onUsersChanged: () => Promise<void>;
+  users: AppUser[];
+  folders: AppFolder[];
+  items: AppItem[];
+  conversations: ChatConversation[];
+  messages: ChatMessage[];
+  onRefreshAll: () => Promise<void>;
 }
 
 export function AdminPanelModal({
   open,
   onClose,
-  users,
   currentUser,
-  onUsersChanged,
+  users,
+  folders,
+  items,
+  conversations,
+  messages,
+  onRefreshAll,
 }: AdminPanelModalProps) {
+  const [tab, setTab] = useState<AdminTab>('members');
   const [settings, setSettings] = useState<SystemSettings>({
     id: 1,
     allow_login: true,
     allow_register: true,
   });
-  const [settingsLoading, setSettingsLoading] = useState(false);
-  const [savingSwitch, setSavingSwitch] = useState<'allow_login' | 'allow_register' | null>(null);
-
-  const [newName, setNewName] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [addingMember, setAddingMember] = useState(false);
-
-  const [busyUserId, setBusyUserId] = useState<string | null>(null);
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Members form
+  const [newName, setNewName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newIsAdmin, setNewIsAdmin] = useState(false);
+
+  // Folders form
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderParent, setNewFolderParent] = useState('');
+  const [movingItemId, setMovingItemId] = useState<string | null>(null);
+  const [moveTargetId, setMoveTargetId] = useState('');
+
+  // Public group form
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupDesc, setNewGroupDesc] = useState('');
+  const [newGroupApproval, setNewGroupApproval] = useState(false);
+
+  // Project form
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectDesc, setNewProjectDesc] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setNotice(null);
-    setConfirmRemoveId(null);
-
-    const load = async () => {
-      setSettingsLoading(true);
-      try {
-        const data = await api.getSettings();
-        setSettings(data);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not load global access settings.');
-      } finally {
-        setSettingsLoading(false);
-      }
-    };
-    void load();
+    api
+      .getSettings()
+      .then((data) => setSettings(data))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load settings.'));
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
   if (!open) return null;
 
-  const handleToggleSetting = async (field: 'allow_login' | 'allow_register') => {
+  const userMap = new Map(users.map((u) => [u.id, u]));
+  const projectFolders = folders.filter((f) => f.folder_type === 'project');
+
+  const flash = (msg: string) => {
     setError(null);
-    setNotice(null);
-    setSavingSwitch(field);
-    const nextValue = !settings[field];
-    try {
-      const updated = await api.updateSettings({ [field]: nextValue });
-      setSettings(updated);
-      setNotice(
-        field === 'allow_login'
-          ? `Member login is now ${updated.allow_login ? 'enabled' : 'paused'}.`
-          : `New account registration is now ${updated.allow_register ? 'open' : 'closed'}.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update setting.');
-    } finally {
-      setSavingSwitch(null);
-    }
+    setNotice(msg);
   };
 
   const handleAddMember = async (e: FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setNotice(null);
-    const username = newName.trim();
-    if (!username || !newPassword) {
-      setError('Please provide both Name and Password to add a member.');
-      return;
-    }
-
-    setAddingMember(true);
+    if (!newName.trim() || !newPassword) return;
+    setBusy('add-member');
     try {
-      const randomPreset =
-        AVATAR_PRESETS[users.length % AVATAR_PRESETS.length]?.hex || '#10B981';
+      const hex = AVATAR_PRESETS[users.length % AVATAR_PRESETS.length].hex;
       await api.addMember({
-        username,
+        username: newName.trim(),
         password: newPassword,
-        avatar_url: `color:${randomPreset}`,
+        avatar_url: `color:${hex}`,
+        is_admin: newIsAdmin,
       });
       setNewName('');
       setNewPassword('');
-      setNotice(`Added "${username}" to the workspace directory.`);
-      await onUsersChanged();
+      setNewIsAdmin(false);
+      await onRefreshAll();
+      flash('Member created along with their personal root folder.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add member.');
+      setError(err instanceof Error ? err.message : 'Could not add member.');
     } finally {
-      setAddingMember(false);
+      setBusy(null);
     }
   };
 
-  const handleToggleBlock = async (member: AppUser) => {
-    setError(null);
-    setNotice(null);
-    setBusyUserId(member.id);
-    const nextBlocked = !member.is_blocked;
+  const handleToggleSetting = async (field: 'allow_login' | 'allow_register') => {
+    setBusy(field);
     try {
-      await api.updateMember(member.id, { is_blocked: nextBlocked });
-      setNotice(
-        nextBlocked
-          ? `Blocked "${member.username}". Their session will end within 6 seconds.`
-          : `Unblocked "${member.username}". They may sign in again.`
+      const updated = await api.updateSettings({ [field]: !settings[field] });
+      setSettings(updated);
+      flash(
+        field === 'allow_login'
+          ? `Member login is now ${updated.allow_login ? 'enabled' : 'paused'}.`
+          : `Registration is now ${updated.allow_register ? 'open' : 'closed'}.`
       );
-      await onUsersChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update member status.');
+      setError(err instanceof Error ? err.message : 'Failed to update access toggle.');
     } finally {
-      setBusyUserId(null);
+      setBusy(null);
     }
   };
 
-  const handleRemoveMember = async (member: AppUser) => {
-    setError(null);
-    setNotice(null);
-    setBusyUserId(member.id);
+  const handleCreateFolder = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) return;
+    setBusy('add-folder');
     try {
-      await api.removeMember(member.id);
-      setConfirmRemoveId(null);
-      setNotice(`Removed "${member.username}" from the workspace.`);
-      await onUsersChanged();
+      await api.createFolder({
+        name: newFolderName.trim(),
+        parent_id: newFolderParent || null,
+        folder_type: newFolderParent ? 'subfolder' : 'user_root',
+      });
+      setNewFolderName('');
+      setNewFolderParent('');
+      await onRefreshAll();
+      flash('Folder created.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove member.');
+      setError(err instanceof Error ? err.message : 'Failed to create folder.');
     } finally {
-      setBusyUserId(null);
+      setBusy(null);
+    }
+  };
+
+  const handleCreatePublicGroup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) return;
+    setBusy('add-group');
+    try {
+      await api.createConversation({
+        type: 'public_group',
+        name: newGroupName.trim(),
+        description: newGroupDesc.trim(),
+        require_approval: newGroupApproval,
+      });
+      setNewGroupName('');
+      setNewGroupDesc('');
+      setNewGroupApproval(false);
+      await onRefreshAll();
+      flash('Public group created.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create public group.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleCreateProject = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newProjectName.trim()) return;
+    setBusy('add-project');
+    try {
+      await api.createFolder({
+        name: newProjectName.trim(),
+        description: newProjectDesc.trim(),
+        folder_type: 'project',
+      });
+      setNewProjectName('');
+      setNewProjectDesc('');
+      await onRefreshAll();
+      flash('Project created.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create project.');
+    } finally {
+      setBusy(null);
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-4 sm:items-center sm:p-6"
+      className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-[#0B0F19]"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="admin-panel-title"
+      aria-labelledby="super-admin-title"
     >
-      <div className="my-auto flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#374151] bg-[#1E293B] shadow-2xl">
-        {/* Modal Header */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#334155] bg-[#111827] px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
-              <Shield className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 id="admin-panel-title" className="text-base font-semibold text-[#F9FAFB] sm:text-lg">
-                Admin Panel
-              </h2>
-              <p className="text-xs text-[#9CA3AF]">
-                Manage workspace access, add members, and moderate accounts.
-              </p>
-            </div>
+      {/* Full-Screen Header */}
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#1F2937] bg-[#111827] px-4 py-3.5 sm:px-8">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
+            <Shield className="h-5 w-5" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Admin Panel"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#374151] bg-[#1F2937] text-[#9CA3AF] transition-colors hover:bg-[#374151] hover:text-[#F9FAFB]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="min-w-0">
+            <h2 id="super-admin-title" className="truncate text-base font-bold text-[#F9FAFB] sm:text-lg">
+              Super Admin Panel
+            </h2>
+            <p className="truncate text-xs text-[#9CA3AF]">
+              Full-screen control over members, global access, folders, files, chats, and projects.
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close Admin Panel"
+          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border border-[#374151] bg-[#1F2937] px-3.5 text-xs font-medium text-[#F9FAFB] transition-colors hover:bg-[#374151]"
+        >
+          <X className="h-4 w-4" />
+          <span className="hidden sm:inline">Close</span>
+        </button>
+      </header>
 
-        {/* Scrollable Content */}
-        <div className="flex-1 space-y-6 overflow-y-auto bg-[#0B0F19] p-5 sm:p-6">
-          {error && (
-            <div
-              className="flex items-start gap-2.5 rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-4 py-3 text-sm text-[#FCA5A5]"
-              role="alert"
+      {/* Section Tabs */}
+      <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[#1F2937] bg-[#0B0F19] px-4 py-2 sm:px-8">
+        {(
+          [
+            { id: 'members', label: 'Members', icon: Users },
+            { id: 'access', label: 'Global Access', icon: ShieldCheck },
+            { id: 'files', label: 'Folders & Files', icon: Folder },
+            { id: 'chats', label: 'Chats & Groups', icon: MessageSquare },
+            { id: 'projects', label: 'Projects', icon: Briefcase },
+          ] as const
+        ).map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setError(null);
+                setNotice(null);
+                setTab(t.id);
+              }}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
+                active
+                  ? 'bg-[#10B981] text-white'
+                  : 'text-[#9CA3AF] hover:bg-[#1F2937] hover:text-[#F9FAFB]'
+              }`}
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" aria-hidden="true" />
+              <Icon className="h-3.5 w-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Full-Screen Scrollable Body */}
+      <div className="flex-1 overflow-y-auto bg-[#0B0F19]">
+        <div className="mx-auto w-full max-w-7xl space-y-8 px-4 py-6 sm:px-8 sm:py-8">
+          {error && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-4 py-3 text-sm text-[#FCA5A5]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" />
               <span>{error}</span>
             </div>
           )}
-
           {notice && (
-            <div
-              className="flex items-start gap-2.5 rounded-lg border border-[#065F46] bg-[#064E3B]/40 px-4 py-3 text-sm text-[#6EE7B7]"
-              role="status"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" aria-hidden="true" />
+            <div className="flex items-start gap-2.5 rounded-lg border border-[#065F46] bg-[#064E3B]/40 px-4 py-3 text-sm text-[#6EE7B7]">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
               <span>{notice}</span>
             </div>
           )}
 
-          {/* Global Access Switches */}
-          <section className="rounded-xl border border-[#1F2937] bg-[#111827] p-5">
-            <h3 className="text-sm font-semibold text-[#F9FAFB]">Global Access Switches</h3>
-            <p className="mt-1 text-xs text-[#9CA3AF]">
-              Control whether members can sign in or create new accounts.
-            </p>
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex items-center justify-between gap-4 border-t border-[#1F2937] pt-4 sm:border-t-0 sm:pt-0">
+          {/* TAB 1: MEMBERS */}
+          {tab === 'members' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleAddMember}
+                className="rounded-xl border border-[#1F2937] bg-[#111827] p-5"
+              >
+                <h3 className="text-sm font-semibold text-[#F9FAFB]">Add Member</h3>
+                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_auto_auto] md:items-end">
+                  <input
+                    type="text"
+                    placeholder="Name"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB] focus:border-[#10B981] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB] focus:border-[#10B981] focus:outline-none"
+                  />
+                  <label className="flex items-center gap-2 rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-xs text-[#F9FAFB]">
+                    <input
+                      type="checkbox"
+                      checked={newIsAdmin}
+                      onChange={(e) => setNewIsAdmin(e.target.checked)}
+                      className="h-4 w-4 accent-[#10B981]"
+                    />
+                    <span>Admin</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busy === 'add-member'}
+                    className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#10B981] px-4 text-xs font-semibold text-white hover:bg-[#059669]"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    <span>Add Member</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="overflow-hidden rounded-xl border border-[#1F2937] bg-[#111827]">
+                <div className="border-b border-[#1F2937] px-5 py-3 text-sm font-semibold text-[#F9FAFB]">
+                  Directory ({users.length})
+                </div>
+                <div className="divide-y divide-[#1F2937]">
+                  {users.map((u) => (
+                    <div
+                      key={u.id}
+                      className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <UserAvatar name={u.username} avatarUrl={u.avatar_url} size="md" />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 text-sm">
+                            <span className="truncate font-semibold text-[#F9FAFB]">{u.username}</span>
+                            {u.id === currentUser.id && <span className="text-xs text-[#9CA3AF]">(You)</span>}
+                            <span className={u.is_online ? 'text-xs font-medium text-[#10B981]' : 'text-xs text-[#9CA3AF]'}>
+                              {u.is_online ? 'Active' : 'Inactive'}
+                            </span>
+                            {u.is_admin && <span className="text-xs font-medium text-[#38BDF8]">· Admin</span>}
+                            {u.is_blocked && <span className="text-xs font-medium text-[#EF4444]">· Blocked</span>}
+                          </div>
+                          <p className="text-xs text-[#9CA3AF] tabular-nums">
+                            Joined {formatDateTime(u.created_at)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.updateMember(u.id, { is_admin: !u.is_admin });
+                            await onRefreshAll();
+                            flash(`Updated admin role for ${u.username}.`);
+                          }}
+                          className="rounded-lg border border-[#374151] bg-[#1F2937] px-2.5 py-1.5 text-xs font-medium text-[#F9FAFB] hover:bg-[#374151]"
+                        >
+                          {u.is_admin ? 'Revoke Admin' : 'Make Admin'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.updateMember(u.id, { is_blocked: !u.is_blocked });
+                            await onRefreshAll();
+                            flash(u.is_blocked ? `Unblocked ${u.username}.` : `Blocked ${u.username}.`);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                            u.is_blocked
+                              ? 'border-[#065F46] bg-[#064E3B]/40 text-[#6EE7B7]'
+                              : 'border-[#374151] bg-[#1F2937] text-[#F9FAFB]'
+                          }`}
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          <span>{u.is_blocked ? 'Unblock' : 'Block'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.removeMember(u.id);
+                            await onRefreshAll();
+                            flash(`Removed ${u.username}.`);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-2.5 py-1.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: GLOBAL ACCESS */}
+          {tab === 'access' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-[#1F2937] bg-[#111827] p-5">
                 <div>
-                  <p className="text-sm font-medium text-[#F9FAFB]">Allow Login</p>
-                  <p className="text-xs text-[#9CA3AF]">
-                    {settings.allow_login
-                      ? 'All unblocked members can sign in'
-                      : 'Only Admin accounts can sign in'}
+                  <h3 className="text-sm font-semibold text-[#F9FAFB]">Allow Login</h3>
+                  <p className="mt-1 text-xs text-[#9CA3AF]">
+                    {settings.allow_login ? 'All unblocked members may sign in.' : 'Paused — Admins only.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={settings.allow_login}
-                  aria-label="Allow Login"
-                  disabled={settingsLoading || savingSwitch === 'allow_login'}
-                  onClick={() => handleToggleSetting('allow_login')}
-                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  disabled={busy === 'allow_login'}
+                  onClick={() => void handleToggleSetting('allow_login')}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
                     settings.allow_login ? 'bg-[#10B981]' : 'bg-[#374151]'
                   }`}
                 >
                   <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-150 ${
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
                       settings.allow_login ? 'translate-x-6' : 'translate-x-1'
                     }`}
                   />
                 </button>
               </div>
-
-              <div className="flex items-center justify-between gap-4 border-t border-[#1F2937] pt-4 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-[#1F2937] bg-[#111827] p-5">
                 <div>
-                  <p className="text-sm font-medium text-[#F9FAFB]">Allow Register</p>
-                  <p className="text-xs text-[#9CA3AF]">
-                    {settings.allow_register
-                      ? 'New members can create accounts'
-                      : 'Public registration is closed'}
+                  <h3 className="text-sm font-semibold text-[#F9FAFB]">Allow Register</h3>
+                  <p className="mt-1 text-xs text-[#9CA3AF]">
+                    {settings.allow_register ? 'New accounts can register openly.' : 'Public registration is closed.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={settings.allow_register}
-                  aria-label="Allow Register"
-                  disabled={settingsLoading || savingSwitch === 'allow_register'}
-                  onClick={() => handleToggleSetting('allow_register')}
-                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  disabled={busy === 'allow_register'}
+                  onClick={() => void handleToggleSetting('allow_register')}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
                     settings.allow_register ? 'bg-[#10B981]' : 'bg-[#374151]'
                   }`}
                 >
                   <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-150 ${
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
                       settings.allow_register ? 'translate-x-6' : 'translate-x-1'
                     }`}
                   />
                 </button>
               </div>
             </div>
-          </section>
+          )}
 
-          {/* Add Member Form */}
-          <section className="rounded-xl border border-[#1F2937] bg-[#111827] p-5">
-            <h3 className="text-sm font-semibold text-[#F9FAFB]">Add Member</h3>
-            <p className="mt-1 text-xs text-[#9CA3AF]">
-              Create a new member account directly in the directory.
-            </p>
-            <form
-              onSubmit={handleAddMember}
-              className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
-            >
-              <div className="flex-1">
-                <label
-                  htmlFor="admin-add-name"
-                  className="mb-1 block text-xs font-medium text-[#9CA3AF]"
-                >
-                  Name
-                </label>
-                <input
-                  id="admin-add-name"
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Member name"
-                  className="w-full rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB] placeholder-[#6B7280] focus:border-[#10B981] focus:outline-none focus:ring-1 focus:ring-[#10B981]"
-                />
-              </div>
-              <div className="flex-1">
-                <label
-                  htmlFor="admin-add-password"
-                  className="mb-1 block text-xs font-medium text-[#9CA3AF]"
-                >
-                  Password
-                </label>
-                <input
-                  id="admin-add-password"
-                  type="text"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB] placeholder-[#6B7280] focus:border-[#10B981] focus:outline-none focus:ring-1 focus:ring-[#10B981]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={addingMember}
-                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#10B981] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#059669] disabled:cursor-not-allowed disabled:opacity-50"
+          {/* TAB 3: FOLDERS & FILES */}
+          {tab === 'files' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleCreateFolder}
+                className="flex flex-col gap-3 rounded-xl border border-[#1F2937] bg-[#111827] p-5 sm:flex-row sm:items-end"
               >
-                {addingMember ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span>Add Member</span>
-              </button>
-            </form>
-          </section>
+                <div className="flex-1">
+                  <label className="mb-1 block text-xs text-[#9CA3AF]">New Folder Name</label>
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="Folder name"
+                    className="w-full rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB]"
+                  />
+                </div>
+                <div className="flex-1">
+                  <label className="mb-1 block text-xs text-[#9CA3AF]">Parent Folder (optional)</label>
+                  <select
+                    value={newFolderParent}
+                    onChange={(e) => setNewFolderParent(e.target.value)}
+                    className="w-full rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB]"
+                  >
+                    <option value="">Top-level Root</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} ({f.folder_type})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-4 text-xs font-semibold text-white hover:bg-[#059669]"
+                >
+                  <FolderPlus className="h-4 w-4" />
+                  <span>Create</span>
+                </button>
+              </form>
 
-          {/* Complete User Directory */}
-          <section className="overflow-hidden rounded-xl border border-[#1F2937] bg-[#111827]">
-            <div className="flex items-center justify-between border-b border-[#1F2937] px-5 py-4">
-              <div>
-                <h3 className="text-sm font-semibold text-[#F9FAFB]">Complete User Directory</h3>
-                <p className="mt-0.5 text-xs text-[#9CA3AF] tabular-nums">
-                  {users.length} total registered {users.length === 1 ? 'member' : 'members'}
-                </p>
-              </div>
-            </div>
-
-            {users.length === 0 ? (
-              <div className="px-5 py-10 text-center text-sm text-[#9CA3AF]">
-                No registered members found yet.
-              </div>
-            ) : (
-              <div className="divide-y divide-[#1F2937]">
-                {users.map((member) => {
-                  const isBusy = busyUserId === member.id;
-                  const isSelf = member.id === currentUser.id;
-                  const isConfirming = confirmRemoveId === member.id;
-
-                  return (
-                    <div
-                      key={member.id}
-                      className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[#1E293B]/35 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex min-w-0 items-center gap-3.5">
-                        <UserAvatar
-                          name={member.username}
-                          avatarUrl={member.avatar_url}
-                          size="md"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="truncate text-sm font-semibold text-[#F9FAFB]">
-                              {member.username}
-                            </span>
-                            {isSelf && (
-                              <span className="text-xs text-[#9CA3AF]">(You)</span>
-                            )}
-                            <span
-                              className={`text-xs font-medium ${
-                                member.is_online ? 'text-[#10B981]' : 'text-[#9CA3AF]'
-                              }`}
-                            >
-                              {member.is_online ? 'Active' : 'Inactive'}
-                            </span>
-                            {member.is_blocked && (
-                              <>
-                                <span className="text-xs text-[#4B5563]" aria-hidden="true">·</span>
-                                <span className="text-xs font-medium text-[#EF4444]">Blocked</span>
-                              </>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-xs text-[#9CA3AF] tabular-nums">
-                            Joined {formatDateTime(member.created_at)}
-                          </p>
-                        </div>
+              <div className="overflow-hidden rounded-xl border border-[#1F2937] bg-[#111827]">
+                <div className="border-b border-[#1F2937] px-5 py-3 text-sm font-semibold text-[#F9FAFB]">
+                  All Folders ({folders.length})
+                </div>
+                <div className="max-h-60 divide-y divide-[#1F2937] overflow-y-auto">
+                  {folders.map((f) => (
+                    <div key={f.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#F9FAFB]">{f.name}</p>
+                        <p className="text-[#9CA3AF]">
+                          {f.folder_type} · Owner: {f.owner_name}
+                        </p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.deleteFolder(f.id);
+                          await onRefreshAll();
+                          flash(`Deleted folder "${f.name}".`);
+                        }}
+                        className="rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-2.5 py-1.5 text-[#FCA5A5] hover:bg-[#7F1D1D]"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleToggleBlock(member)}
-                          className={`inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                            member.is_blocked
-                              ? 'border-[#065F46] bg-[#064E3B]/40 text-[#6EE7B7] hover:bg-[#064E3B]/70'
-                              : 'border-[#374151] bg-[#1F2937] text-[#F9FAFB] hover:bg-[#374151]'
-                          }`}
-                        >
-                          {isBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                          <span>{member.is_blocked ? 'Unblock' : 'Block'}</span>
-                        </button>
-
-                        {isConfirming ? (
-                          <div className="flex items-center gap-1.5">
+              <div className="overflow-hidden rounded-xl border border-[#1F2937] bg-[#111827]">
+                <div className="border-b border-[#1F2937] px-5 py-3 text-sm font-semibold text-[#F9FAFB]">
+                  All Files ({items.length})
+                </div>
+                <div className="max-h-72 divide-y divide-[#1F2937] overflow-y-auto">
+                  {items.map((item) => (
+                    <div key={item.id} className="flex flex-col gap-2 px-5 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#F9FAFB]">{item.title}</p>
+                        <p className="text-[#9CA3AF] tabular-nums">
+                          {item.created_by} · {formatFileSize(item.file_size)} · {formatDateTime(item.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {movingItemId === item.id ? (
+                          <>
+                            <select
+                              value={moveTargetId}
+                              onChange={(e) => setMoveTargetId(e.target.value)}
+                              className="rounded border border-[#374151] bg-[#0B0F19] px-2 py-1 text-xs text-[#F9FAFB]"
+                            >
+                              <option value="">No folder</option>
+                              {folders.map((f) => (
+                                <option key={f.id} value={f.id}>{f.name}</option>
+                              ))}
+                            </select>
                             <button
                               type="button"
-                              disabled={isBusy}
-                              onClick={() => handleRemoveMember(member)}
-                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#DC2626] disabled:opacity-50"
+                              onClick={async () => {
+                                await api.updateItem(item.id, { folder_id: moveTargetId || null });
+                                setMovingItemId(null);
+                                await onRefreshAll();
+                                flash(`Moved "${item.title}".`);
+                              }}
+                              className="rounded bg-[#10B981] px-2 py-1 font-semibold text-white"
                             >
-                              Confirm
+                              Save
                             </button>
                             <button
                               type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmRemoveId(null)}
-                              className="inline-flex min-h-[36px] items-center whitespace-nowrap rounded-lg border border-[#374151] bg-[#1F2937] px-2.5 py-1.5 text-xs font-medium text-[#9CA3AF] hover:text-[#F9FAFB]"
+                              onClick={() => setMovingItemId(null)}
+                              className="text-[#9CA3AF]"
                             >
                               Cancel
                             </button>
-                          </div>
+                          </>
                         ) : (
                           <button
                             type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmRemoveId(member.id)}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-3 py-1.5 text-xs font-medium text-[#FCA5A5] transition-colors hover:bg-[#7F1D1D]/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => {
+                              setMovingItemId(item.id);
+                              setMoveTargetId(item.folder_id || '');
+                            }}
+                            className="rounded-lg border border-[#374151] bg-[#1F2937] px-2.5 py-1.5 text-[#F9FAFB]"
                           >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Remove</span>
+                            Move
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.deleteItem(item.id);
+                            await onRefreshAll();
+                            flash(`Deleted "${item.title}".`);
+                          }}
+                          className="rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-2.5 py-1.5 text-[#FCA5A5] hover:bg-[#7F1D1D]"
+                        >
+                          Delete
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-            )}
-          </section>
+            </div>
+          )}
+
+          {/* TAB 4: CHATS & GROUPS */}
+          {tab === 'chats' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleCreatePublicGroup}
+                className="flex flex-col gap-3 rounded-xl border border-[#1F2937] bg-[#111827] p-5 md:flex-row md:items-end"
+              >
+                <input
+                  type="text"
+                  placeholder="New public group name"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  className="flex-1 rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB]"
+                />
+                <input
+                  type="text"
+                  placeholder="Description"
+                  value={newGroupDesc}
+                  onChange={(e) => setNewGroupDesc(e.target.value)}
+                  className="flex-1 rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB]"
+                />
+                <label className="flex items-center gap-2 text-xs text-[#F9FAFB]">
+                  <input
+                    type="checkbox"
+                    checked={newGroupApproval}
+                    onChange={(e) => setNewGroupApproval(e.target.checked)}
+                    className="h-4 w-4 accent-[#10B981]"
+                  />
+                  <span>Require Approval</span>
+                </label>
+                <button
+                  type="submit"
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-4 text-xs font-semibold text-white hover:bg-[#059669]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Create Public Group</span>
+                </button>
+              </form>
+
+              <div className="overflow-hidden rounded-xl border border-[#1F2937] bg-[#111827]">
+                <div className="border-b border-[#1F2937] px-5 py-3 text-sm font-semibold text-[#F9FAFB]">
+                  All Conversations ({conversations.length})
+                </div>
+                <div className="max-h-72 divide-y divide-[#1F2937] overflow-y-auto">
+                  {conversations.map((c) => (
+                    <div key={c.id} className="space-y-2 px-5 py-3 text-xs">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-[#F9FAFB]">{c.name}</p>
+                          <p className="text-[#9CA3AF]">
+                            {c.type} · {(c.members || []).length} members
+                            {(c.pending_members || []).length > 0 && ` · ${c.pending_members.length} pending`}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.deleteConversation(c.id);
+                            await onRefreshAll();
+                            flash(`Deleted conversation "${c.name}".`);
+                          }}
+                          className="rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-2.5 py-1.5 text-[#FCA5A5]"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                      {(c.pending_members || []).map((pid) => (
+                        <div key={pid} className="flex items-center justify-between rounded bg-[#451A03]/40 px-3 py-1.5">
+                          <span>Pending: {userMap.get(pid)?.username || pid}</span>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.updateConversation(c.id, {
+                                  pending_members: c.pending_members.filter((x) => x !== pid),
+                                  members: [...new Set([...c.members, pid])],
+                                });
+                                await onRefreshAll();
+                                flash('Join request approved.');
+                              }}
+                              className="rounded bg-[#10B981] px-2 py-0.5 font-semibold text-white"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.updateConversation(c.id, {
+                                  pending_members: c.pending_members.filter((x) => x !== pid),
+                                });
+                                await onRefreshAll();
+                                flash('Join request rejected.');
+                              }}
+                              className="rounded bg-[#7F1D1D] px-2 py-0.5 font-semibold text-white"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-[#1F2937] bg-[#111827]">
+                <div className="border-b border-[#1F2937] px-5 py-3 text-sm font-semibold text-[#F9FAFB]">
+                  Recent Messages ({messages.length})
+                </div>
+                <div className="max-h-60 divide-y divide-[#1F2937] overflow-y-auto">
+                  {messages.slice(-50).reverse().map((m) => (
+                    <div key={m.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#F9FAFB]">
+                          {m.sender_name} · <span className="font-normal text-[#9CA3AF]">{m.message_type}</span>
+                        </p>
+                        <p className="truncate text-[#9CA3AF]">{m.content || '(empty)'}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.deleteMessage(m.id);
+                          await onRefreshAll();
+                          flash('Message deleted.');
+                        }}
+                        className="rounded border border-[#7F1D1D] bg-[#450A0A] px-2 py-1 text-[#FCA5A5]"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: PROJECTS */}
+          {tab === 'projects' && (
+            <div className="space-y-5">
+              <form
+                onSubmit={handleCreateProject}
+                className="flex flex-col gap-3 rounded-xl border border-[#1F2937] bg-[#111827] p-5 sm:flex-row sm:items-end"
+              >
+                <input
+                  type="text"
+                  placeholder="Project name"
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  className="flex-1 rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB]"
+                />
+                <input
+                  type="text"
+                  placeholder="Description"
+                  value={newProjectDesc}
+                  onChange={(e) => setNewProjectDesc(e.target.value)}
+                  className="flex-1 rounded-lg border border-[#374151] bg-[#0B0F19] px-3 py-2 text-sm text-[#F9FAFB]"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#10B981] px-4 text-xs font-semibold text-white hover:bg-[#059669]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Create Project</span>
+                </button>
+              </form>
+
+              <div className="space-y-3">
+                {projectFolders.map((p) => (
+                  <div key={p.id} className="rounded-xl border border-[#1F2937] bg-[#111827] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-[#F9FAFB]">{p.name}</p>
+                        <p className="text-xs text-[#9CA3AF]">
+                          Owner: {p.owner_name} · {(p.members || []).length} members
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.deleteFolder(p.id);
+                          await onRefreshAll();
+                          flash(`Deleted project "${p.name}".`);
+                        }}
+                        className="rounded-lg border border-[#7F1D1D] bg-[#450A0A] px-3 py-1.5 text-xs text-[#FCA5A5]"
+                      >
+                        Delete Project
+                      </button>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {(p.members || []).map((mid) => (
+                        <span
+                          key={mid}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#374151] bg-[#0B0F19] px-2.5 py-1 text-xs text-[#F9FAFB]"
+                        >
+                          {userMap.get(mid)?.username || mid}
+                          {mid !== p.owner_id && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.removeProjectMember(p.id, mid);
+                                await onRefreshAll();
+                                flash('Member removed from project.');
+                              }}
+                              className="text-[#9CA3AF] hover:text-[#EF4444]"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {projectFolders.length === 0 && (
+                  <p className="py-10 text-center text-sm text-[#9CA3AF]">No projects created yet.</p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {busy && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-[#1F2937] bg-[#111827] px-4 py-2.5 text-xs text-[#9CA3AF] sm:px-8">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#10B981]" />
+          <span>Saving changes...</span>
+        </div>
+      )}
     </div>
   );
 }

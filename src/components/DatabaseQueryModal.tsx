@@ -100,17 +100,30 @@ export function DatabaseQueryModal({
       <div className="flex-1 overflow-y-auto bg-[#0B0F19]">
         <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-6 sm:px-8 sm:py-8">
           <div className="rounded-xl border border-[#1F2937] bg-[#111827] p-5 sm:p-7">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-[#F9FAFB] sm:text-base">
-                  SQL Command Editor
-                </h3>
-                <p className="mt-1 text-xs text-[#9CA3AF]">
-                  Paste commands such as{' '}
-                  <code className="font-mono text-[#D1D5DB]">ALTER TABLE</code> or{' '}
-                  <code className="font-mono text-[#D1D5DB]">CREATE TABLE</code>. Results and output text remain selectable.
-                </p>
-              </div>
+            <div>
+              <h3 className="text-sm font-semibold text-[#F9FAFB] sm:text-base">
+                SQL Command Editor
+              </h3>
+              <p className="mt-1 text-xs text-[#9CA3AF]">
+                Paste commands such as{' '}
+                <code className="font-mono text-[#D1D5DB]">ALTER TABLE</code> or{' '}
+                <code className="font-mono text-[#D1D5DB]">CREATE TABLE</code>. Results and output text remain selectable.
+              </p>
+            </div>
+
+            <textarea
+              rows={16}
+              value={sqlInput}
+              onChange={(e) => setSqlInput(e.target.value)}
+              placeholder={
+                '-- Paste SQL commands here\nALTER TABLE public.app_items\nADD COLUMN IF NOT EXISTS is_draft boolean DEFAULT false;\n\nALTER TABLE public.chat_conversations\nADD COLUMN IF NOT EXISTS typing_users jsonb DEFAULT \'{}\'::jsonb;'
+              }
+              spellCheck={false}
+              aria-label="SQL command editor"
+              className="mt-5 min-h-[360px] w-full resize-y rounded-xl border border-[#374151] bg-[#070A12] p-5 font-mono text-sm leading-relaxed text-[#F9FAFB] placeholder-[#4B5563] focus:border-[#10B981] focus:outline-none"
+            />
+
+            <div className="mt-4 flex justify-end">
               <button
                 type="button"
                 disabled={sqlRunning || !sqlInput.trim()}
@@ -125,18 +138,6 @@ export function DatabaseQueryModal({
                 <span>{sqlRunning ? 'Running...' : 'Run SQL Query'}</span>
               </button>
             </div>
-
-            <textarea
-              rows={16}
-              value={sqlInput}
-              onChange={(e) => setSqlInput(e.target.value)}
-              placeholder={
-                '-- Paste SQL commands here\nALTER TABLE public.app_items\nADD COLUMN IF NOT EXISTS is_draft boolean DEFAULT false;\n\nALTER TABLE public.chat_conversations\nADD COLUMN IF NOT EXISTS typing_users jsonb DEFAULT \'{}\'::jsonb;'
-              }
-              spellCheck={false}
-              aria-label="SQL command editor"
-              className="mt-5 min-h-[360px] w-full resize-y rounded-xl border border-[#374151] bg-[#070A12] p-5 font-mono text-sm leading-relaxed text-[#F9FAFB] placeholder-[#4B5563] focus:border-[#10B981] focus:outline-none"
-            />
 
             {sqlResult && (
               <div

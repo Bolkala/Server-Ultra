@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getPresetAvatarFromUrl } from '../lib/avatars';
 import { getInitials, isSafeHttpUrl } from '../lib/format';
 
 interface UserAvatarProps {
@@ -17,19 +18,30 @@ const SIZE_CLASSES: Record<NonNullable<UserAvatarProps['size']>, string> = {
 export function UserAvatar({ name, avatarUrl, size = 'md' }: UserAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
 
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
+
   const presetMatch = avatarUrl?.match(/^color:(#[0-9a-f]{6})$/i);
   const bgHex = presetMatch ? presetMatch[1] : '#10B981';
-  const showImage = !presetMatch && !imgFailed && isSafeHttpUrl(avatarUrl);
+  const presetImage = getPresetAvatarFromUrl(avatarUrl);
+  const customImage = !presetMatch && isSafeHttpUrl(avatarUrl) ? avatarUrl : null;
+  const resolvedImage = !imgFailed ? customImage || presetImage : null;
 
-  if (showImage && avatarUrl) {
+  if (resolvedImage) {
     return (
-      <img
-        src={avatarUrl}
-        alt={name}
-        referrerPolicy="no-referrer"
-        onError={() => setImgFailed(true)}
-        className={`${SIZE_CLASSES[size]} shrink-0 rounded-full border border-[#374151] object-cover`}
-      />
+      <span
+        className={`${SIZE_CLASSES[size]} relative inline-flex shrink-0 overflow-hidden rounded-full border border-[#374151] bg-[#0B0F19]`}
+        style={!customImage ? { borderColor: bgHex } : undefined}
+      >
+        <img
+          src={resolvedImage}
+          alt={name}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className={`h-full w-full object-cover object-center ${!customImage ? 'scale-[1.08]' : ''}`}
+        />
+      </span>
     );
   }
 

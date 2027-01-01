@@ -105,7 +105,7 @@ export function displayFileName(storedName: string): string {
 }
 
 const SESSION_KEY = 'pls_user_session';
-const NOTIF_KEY = 'pls_notification_prefs';
+const NOTIF_KEY = 'pls_notification_prefs_v2';
 const AUTO_BACKUP_DAY_KEY = 'pls_last_auto_backup_day';
 
 export const SESSION_MAX_MS = 10 * 60 * 1000;
@@ -164,7 +164,7 @@ export function clearStoredSession(): void {
 }
 
 export const DEFAULT_NOTIF_PREFS: NotificationPrefs = {
-  soundEnabled: true,
+  soundEnabled: false,
   chatAlerts: true,
   permissionAlerts: true,
   projectAlerts: true,
@@ -176,7 +176,7 @@ export function readNotifPrefs(): NotificationPrefs {
     if (!raw) return DEFAULT_NOTIF_PREFS;
     const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
     return {
-      soundEnabled: parsed.soundEnabled !== false,
+      soundEnabled: parsed.soundEnabled === true,
       chatAlerts: parsed.chatAlerts !== false,
       permissionAlerts: parsed.permissionAlerts !== false,
       projectAlerts: parsed.projectAlerts !== false,

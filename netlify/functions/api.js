@@ -837,7 +837,7 @@ async function handleApiRequest({ method, path, rawQuery, headers, bodyText }) {
         avatar_url: validateAvatarUrl(body.avatar_url, env.supabaseUrl),
         theme_preference: 'dark',
         is_online: true,
-        is_admin: true,
+        is_admin: false,
         is_blocked: false,
         last_login_at: nowIso,
       }),
@@ -858,7 +858,7 @@ async function handleApiRequest({ method, path, rawQuery, headers, bodyText }) {
             avatar_url: validateAvatarUrl(body.avatar_url, env.supabaseUrl),
             theme_preference: 'dark',
             is_online: true,
-            is_admin: true,
+            is_admin: false,
             is_blocked: false,
           }),
         });

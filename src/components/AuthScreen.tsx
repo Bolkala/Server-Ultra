@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { formatFileSize } from '../lib/format';
+import { getPresetAvatarByHex } from '../lib/avatars';
 import { AVATAR_PRESETS, MAX_UPLOAD_BYTES, type AppUser, type SystemSettings } from '../types';
 import { UserAvatar } from './UserAvatar';
 
@@ -266,6 +267,7 @@ export function AuthScreen({
                       <div className="grid w-fit grid-cols-6 items-center gap-2 sm:gap-2.5">
                         {AVATAR_PRESETS.map((preset) => {
                           const isSelected = !uploadedAvatarUrl && selectedColor === preset.hex;
+                          const presetImg = getPresetAvatarByHex(preset.hex);
                           return (
                             <button
                               key={preset.hex}
@@ -277,13 +279,27 @@ export function AuthScreen({
                                 setSelectedColor(preset.hex);
                               }}
                               title={preset.name}
-                              aria-label={`Select ${preset.name} avatar color`}
-                              className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827] disabled:opacity-50 sm:h-8 sm:w-8 ${
-                                isSelected ? 'scale-110 ring-2 ring-[#F9FAFB] ring-offset-2 ring-offset-[#111827]' : 'hover:scale-105'
+                              aria-label={`Select ${preset.name} avatar`}
+                              aria-pressed={isSelected}
+                              className={`relative h-9 w-9 shrink-0 rounded-full transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827] disabled:opacity-50 sm:h-10 sm:w-10 ${
+                                isSelected
+                                  ? 'scale-110 ring-2 ring-[#10B981] ring-offset-2 ring-offset-[#111827]'
+                                  : 'border border-[#374151] hover:scale-105'
                               }`}
-                              style={{ backgroundColor: preset.hex }}
                             >
-                              {isSelected && <Check className="h-3.5 w-3.5 text-white sm:h-4 sm:w-4" aria-hidden="true" />}
+                              <span className="block h-full w-full overflow-hidden rounded-full bg-[#0B0F19]">
+                                <img
+                                  src={presetImg}
+                                  alt={`${preset.name} avatar`}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full scale-[1.08] object-cover object-center"
+                                />
+                              </span>
+                              {isSelected && (
+                                <span className="absolute -right-0.5 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#10B981] text-white ring-2 ring-[#111827]">
+                                  <Check className="h-2.5 w-2.5 stroke-[3]" aria-hidden="true" />
+                                </span>
+                              )}
                             </button>
                           );
                         })}
